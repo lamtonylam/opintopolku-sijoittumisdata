@@ -5,8 +5,14 @@ const DASHBOARD_URL = ""; // e.g. "https://example.fi" — set to enable the lin
 
 document.addEventListener("DOMContentLoaded", async () => {
   const enabledInput = document.getElementById("enabled");
+  const dashboardRow = document.getElementById("dashboard-row");
   const dashboardLink = document.getElementById("dashboard");
   const metaLine = document.getElementById("meta");
+
+  if (/^https:\/\//.test(DASHBOARD_URL)) {
+    dashboardLink.href = DASHBOARD_URL;
+    dashboardRow.hidden = false;
+  }
 
   try {
     const stored = await chrome.storage.local.get({ enabled: true });
@@ -14,16 +20,20 @@ document.addEventListener("DOMContentLoaded", async () => {
   } catch {
     enabledInput.checked = true;
   }
+  enabledInput.disabled = false;
+
   enabledInput.addEventListener("change", () => {
     chrome.storage.local.set({ enabled: enabledInput.checked })?.catch?.(() => {});
   });
 
-  if (DASHBOARD_URL) {
-    dashboardLink.href = DASHBOARD_URL;
-  } else {
-    dashboardLink.style.display = "none";
-    dashboardLink.previousElementSibling.style.display = "none";
-    dashboardLink.parentElement.style.display = "none";
+  try {
+    chrome?.storage?.onChanged?.addListener?.((changes, areaName) => {
+      if (areaName === "local" && changes.enabled) {
+        enabledInput.checked = changes.enabled.newValue !== false;
+      }
+    });
+  } catch {
+    // storage change listener unavailable
   }
 
   try {

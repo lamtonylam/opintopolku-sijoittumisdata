@@ -25,9 +25,9 @@ function detectLang(pathname) {
 }
 
 function detectPageType(pathname) {
-  if (/\/konfo\/(fi|sv|en)\/toteutus\//.test(pathname)) return "toteutus";
-  if (/\/konfo\/(fi|sv|en)\/koulutus\//.test(pathname)) return "koulutus";
-  if (/\/konfo\/(fi|sv|en)\/haku\//.test(pathname)) return "haku";
+  if (/\/konfo\/(fi|sv|en)\/toteutus(\/|$)/.test(pathname)) return "toteutus";
+  if (/\/konfo\/(fi|sv|en)\/koulutus(\/|$)/.test(pathname)) return "koulutus";
+  if (/\/konfo\/(fi|sv|en)\/haku(\/|$)/.test(pathname)) return "haku";
   return "other";
 }
 
@@ -73,12 +73,44 @@ const STRINGS = {
   },
 };
 
-function fmtPct(value) {
-  return `${String(value).replace(".", ",")} %`;
+function stringsFor(lang) {
+  return STRINGS[lang] || STRINGS.fi;
 }
 
-function fmtEur(value) {
-  return `${Number(value).toLocaleString("fi-FI")} €`;
+function localeFor(lang) {
+  if (lang === "en") return "en-US";
+  if (lang === "sv") return "sv-FI";
+  return "fi-FI";
+}
+
+function toFiniteNumber(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
+function fmtPct(value, lang) {
+  const num = toFiniteNumber(value);
+  if (num === null) return "–";
+  const fixed = num.toFixed(1);
+  return `${lang === "en" ? fixed : fixed.replace(".", ",")} %`;
+}
+
+function fmtInt(value, lang) {
+  const num = toFiniteNumber(value);
+  if (num === null) return "–";
+  return Math.round(num).toLocaleString(localeFor(lang));
+}
+
+function fmtEur(value, lang) {
+  const formatted = fmtInt(value, lang);
+  return formatted === "–" ? "–" : `${formatted} €`;
+}
+
+function oidIn(href) {
+  if (!href) return "";
+  const m = String(href).match(/1\.2\.246\.[0-9.]+/);
+  return m ? m[0] : "";
 }
 
 // ---------------------------------------------------------------------------
@@ -137,10 +169,6 @@ function extractDetailPage(pageType) {
   const koulutusLink = document.querySelector('a[href*="/koulutus/"]');
   const koulutusName =
     koulutusLink && koulutusLink.textContent.trim() ? koulutusLink.textContent.trim() : "";
-  const oidIn = (href) => {
-    const m = href && href.match(/1\.2\.246\.[0-9.]+/);
-    return m ? m[0] : "";
-  };
 
   return {
     title: title.replace(/\s+/g, " ").trim(),
@@ -161,7 +189,8 @@ function extractResultCards() {
       root.closest('a[href*="/toteutus/"], a[href*="/koulutus/"]') ||
       root.querySelector('a[href*="/toteutus/"], a[href*="/koulutus/"]');
     const href = (anchor && anchor.getAttribute && anchor.getAttribute("href")) || "";
-    const oid = href.split("/").pop().split("?")[0];
+    const cleanPath = href.split(/[?#]/)[0].replace(/\/+$/, "");
+    const oid = oidIn(href) || cleanPath.split("/").pop() || "";
     if (!oid || seen.has(oid)) return;
     seen.add(oid);
     const heading = root.querySelector("h2, h3");
@@ -185,37 +214,56 @@ function extractResultCards() {
   return cards;
 }
 
-function injectCardLine(item, result, t, meta) {
+function stripCopiedAttrs(el) {
+  el.removeAttribute("id");
+  el.removeAttribute("data-testid");
+  for (const attr of [...el.attributes]) {
+    if (attr.name.startsWith("aria-")) el.removeAttribute(attr.name);
+  }
+}
+
+function injectCardLine(item, result, meta, lang, cardKey) {
   const root = item.root;
-  if (!root || !root.isConnected) return;
-  if (root.querySelector("[data-sijoittumis]")) return;
-  if (!result) return; // no guess on cards without a confident match
+  if (!root || !root.isConnected || !result) return; // no guess on cards without a confident match
+  const t = stringsFor(lang);
   const value = result.school || result.degree;
-  const text = `${t.unemployment} ${fmtPct(value.u)} · ${t.income} ${fmtEur(value.m)}`;
-  const tooltip = `${result.degree.name} · ${t.vintage(meta.graduationYear, meta.incomeYear)} · ${t.source}`;
+  const text = `${t.unemployment} ${fmtPct(value.u, lang)} · ${t.income} ${fmtEur(value.m, lang)}`;
+  const scope = result.school ? result.school.n : t.national;
+  const tooltipParts = [
+    result.degree.name,
+    scope,
+    t.vintage(meta.graduationYear, meta.incomeYear),
+    t.source,
+  ];
+  if (result.method === "fuzzy") tooltipParts.push(t.approximate);
+  const tooltip = tooltipParts.join(" · ");
   const box = root.querySelector(".EntiteettiKortti-iconTexts");
   const template = box && box.querySelector(":scope > div > p");
+  const svg = iconSvg("stats");
+  svg.style.cssText = "margin-right:8px;width:24px;height:24px;flex:none;fill:currentColor;";
   let row;
+  let p;
   if (box && template) {
     // Clone the card's own fact-row markup so the line is native, not a box.
     row = template.parentElement.cloneNode(false);
-    const p = template.cloneNode(false);
-    p.removeAttribute("id");
+    stripCopiedAttrs(row);
+    p = template.cloneNode(false);
+    stripCopiedAttrs(p);
     p.textContent = "";
-    const svg = iconSvg("stats");
     svg.setAttribute("class", "MuiSvgIcon-root MuiSvgIcon-fontSizeMedium");
-    svg.style.cssText = "margin-right:8px;width:24px;height:24px;flex:none;";
-    p.append(svg, document.createTextNode(text));
-    p.setAttribute("title", tooltip);
-    row.append(p);
   } else {
     // Fallback plain line when the card layout is unknown.
     row = buildEl("div", null);
-    row.style.cssText = "margin-top:4px;font-size:16px;color:#1d1d1d;";
-    row.textContent = text;
-    row.setAttribute("title", tooltip);
+    row.style.cssText =
+      'margin-top:4px;font-family:"Open Sans",Arial,Roboto,sans-serif;font-size:16px;color:#1d1d1d;';
+    p = buildEl("p", null);
+    p.style.cssText = "margin:0;display:flex;align-items:center;";
   }
+  p.append(svg, document.createTextNode(text));
+  p.setAttribute("title", tooltip);
+  row.append(p);
   row.setAttribute("data-sijoittumis", "true");
+  row.setAttribute("data-sijoittumis-key", cardKey);
   (box || root).append(row);
 }
 
@@ -229,22 +277,44 @@ function injectCardLine(item, result, t, meta) {
 // search avoids hashed MUI class names so it survives Konfo rebuilds.
 // ---------------------------------------------------------------------------
 
+const PERUSTIEDOT_HEADING_RE =
+  /^(koulutuksen perustiedot|utbildningens grunduppgifter|grunduppgifter|basic information|general information)/i;
+
+function promoteSection(el, main) {
+  let section = el;
+  if (!section || section === main) return null;
+  while (
+    section &&
+    section.parentElement &&
+    section.parentElement !== main &&
+    section.parentElement.children.length < 3
+  ) {
+    section = section.parentElement;
+  }
+  return section && section.parentElement ? section : null;
+}
+
 function findPerustiedotSection() {
   const main = document.querySelector("main");
   if (!main) return null;
   for (const h of main.querySelectorAll("h2")) {
-    if (/^koulutuksen perustiedot/i.test((h.textContent || "").trim())) {
-      let section = h.parentElement;
-      while (
-        section &&
-        section.parentElement &&
-        section.parentElement !== main &&
-        section.parentElement.children.length < 3
-      ) {
-        section = section.parentElement;
-      }
-      if (section && section.parentElement) return section;
+    if (PERUSTIEDOT_HEADING_RE.test((h.textContent || "").trim())) {
+      const section = promoteSection(h.parentElement, main);
+      if (section) return section;
     }
+  }
+  // Language-independent fallback: Konfo's perustiedot card contains
+  // stable aria-labelledby anchors regardless of UI language (fi/sv/en).
+  for (const id of LABELLED_IDS) {
+    const anchor = main.querySelector(`#${id}, [aria-labelledby="${id}"]`);
+    if (!anchor) continue;
+    const paper = anchor.closest(".MuiPaper-root");
+    const base =
+      paper && paper.parentElement && paper.parentElement !== main
+        ? paper.parentElement
+        : paper || anchor.parentElement;
+    const section = promoteSection(base, main);
+    if (section) return section;
   }
   return null;
 }
@@ -279,18 +349,17 @@ function iconSvg(kind) {
     circle.setAttribute("r", "8.5");
     circle.setAttribute("fill", "none");
     circle.setAttribute("stroke", "currentColor");
-    circle.setAttribute("stroke-width", "2");
-    const label = document.createElementNS(NS, "text");
-    label.setAttribute("x", "12");
-    label.setAttribute("y", "16.5");
-    label.setAttribute("text-anchor", "middle");
-    label.setAttribute("font-size", "12");
-    label.setAttribute("font-weight", "700");
-    label.setAttribute("fill", "currentColor");
-    label.textContent = "€";
-    svg.append(circle, label);
+    circle.setAttribute("stroke-width", "1.8");
+    const euro = document.createElementNS(NS, "path");
+    euro.setAttribute("d", "M15 8.8 A4.1 4.1 0 1 0 15 15.2 M7.6 10.7 H13.4 M7.6 13.3 H13.4");
+    euro.setAttribute("fill", "none");
+    euro.setAttribute("stroke", "currentColor");
+    euro.setAttribute("stroke-width", "1.8");
+    euro.setAttribute("stroke-linecap", "round");
+    svg.append(circle, euro);
   } else {
     const path = document.createElementNS(NS, "path");
+    path.setAttribute("fill", "currentColor");
     path.setAttribute(
       "d",
       kind === "stats"
@@ -302,12 +371,12 @@ function iconSvg(kind) {
   return svg;
 }
 
-function statRow(icon, label, value, sub) {
+function statRow(icon, label, value, sub, { nowrap = false } = {}) {
   const row = buildEl("div", "prow");
   row.append(iconSvg(icon));
-  const texts = buildEl("div", null);
+  const texts = buildEl("div", "pbody");
   texts.append(buildEl("p", "plabel", label));
-  texts.append(buildEl("p", "pvalue", value));
+  texts.append(buildEl("p", nowrap ? "pvalue pvalue--num" : "pvalue", value));
   if (sub) texts.append(buildEl("p", "psub", sub));
   row.append(texts);
   return row;
@@ -337,8 +406,29 @@ function findDetailSlot() {
   return null;
 }
 
-function ensureHost() {
-  const slot = findDetailSlot();
+function syncPaperStyle(host) {
+  const card = host?.shadowRoot?.querySelector(".paper");
+  if (!card) return;
+  const tint = findPaperStyle();
+  card.style.backgroundColor = tint.background;
+  card.style.borderRadius = tint.radius;
+}
+
+function computeHostMargin(parent) {
+  try {
+    const cs = getComputedStyle(parent);
+    const isFlexOrGrid = /flex|grid/.test(cs.display || "");
+    const rowGap = parseFloat(cs.rowGap || "0");
+    if (isFlexOrGrid && rowGap > 0) return "0";
+  } catch {
+    // ignore
+  }
+  return "24px 0";
+}
+
+function ensureHost(slot) {
+  const target = slot || findDetailSlot();
+  if (!target || !target.parent) return null;
   let host = document.getElementById(PANEL_ID);
   if (!host) {
     host = document.createElement("div");
@@ -347,16 +437,13 @@ function ensureHost() {
   host.style.display = "block";
   host.style.width = "100%";
   host.style.boxSizing = "border-box";
-  host.style.margin = "24px 0 0";
+  host.style.margin = computeHostMargin(target.parent);
   host.style.gridColumn = "1 / -1";
   host.style.flexBasis = "100%";
-  if (slot) {
-    if (host.parentElement !== slot.parent || host.nextElementSibling !== slot.before) {
-      slot.parent.insertBefore(host, slot.before);
-    }
-  } else if (!host.isConnected) {
-    document.body.appendChild(host);
+  if (host.parentElement !== target.parent || host.nextElementSibling !== target.before) {
+    target.parent.insertBefore(host, target.before);
   }
+  syncPaperStyle(host);
   return host;
 }
 
@@ -367,8 +454,10 @@ function buildEl(tag, className, text) {
   return node;
 }
 
-function renderPanel({ t, approximate, degree, school, meta, dashboardUrl }) {
-  const host = ensureHost();
+function renderPanel({ lang, approximate, degree, school, meta, dashboardUrl, slot }) {
+  const host = ensureHost(slot);
+  if (!host) return false;
+  const t = stringsFor(lang);
   host.replaceChildren();
   const shadow = host.shadowRoot || host.attachShadow({ mode: "open" });
   shadow.replaceChildren();
@@ -387,19 +476,24 @@ function renderPanel({ t, approximate, degree, school, meta, dashboardUrl }) {
   const style = document.createElement("style");
   style.textContent = [
     ":host { all: initial; display: block; }",
+    "*, *::before, *::after { box-sizing: border-box; }",
     ".paper {",
     '  font-family: "Open Sans", Arial, Roboto, sans-serif;',
+    "  line-height: 1.5;",
+    "  -webkit-font-smoothing: antialiased;",
     "  color: #1d1d1d;",
     "  background: #fff; border-radius: 4px;",
     "  box-shadow: 0px 2px 1px -1px rgba(0,0,0,.2), 0px 1px 1px 0px rgba(0,0,0,.14), 0px 1px 3px 0px rgba(0,0,0,.12);",
     "  padding: 8px 24px 16px;",
     "}",
-    ".prow { display: grid; grid-template-columns: 24px 1fr; gap: 16px; align-items: start; padding: 12px 0; }",
-    ".icon { width: 24px; height: 24px; color: #1d1d1d; margin-top: 2px; flex: none; }",
+    ".prow { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 16px; align-items: start; padding: 12px 0; }",
+    ".pbody { min-width: 0; }",
+    ".icon { width: 24px; height: 24px; color: #1d1d1d; fill: currentColor; margin-top: 2px; flex: none; }",
     ".plabel { margin: 0; font-size: 16px; font-weight: 600; color: #1d1d1d; }",
-    ".pvalue { margin: 2px 0 0; font-size: 16px; color: #1d1d1d; font-variant-numeric: tabular-nums; }",
-    ".psub { margin: 2px 0 0; font-size: 14px; color: #626262; }",
-    ".note { margin: 12px 0 0; font-size: 14px; color: #626262; }",
+    ".pvalue { margin: 2px 0 0; font-size: 16px; color: #1d1d1d; font-variant-numeric: tabular-nums; overflow-wrap: break-word; }",
+    ".pvalue--num { white-space: nowrap; }",
+    ".psub { margin: 2px 0 0; font-size: 14px; color: #626262; overflow-wrap: break-word; }",
+    ".note { margin: 12px 0 0; font-size: 14px; color: #626262; overflow-wrap: break-word; }",
     ".warn { color: #8a5a00; }",
     ".foot { margin: 12px 0 0; padding-top: 4px; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 12px; color: #626262; }",
     ".foot a { color: #3a7a10; text-decoration: none; }",
@@ -415,20 +509,14 @@ function renderPanel({ t, approximate, degree, school, meta, dashboardUrl }) {
   card.setAttribute("role", "complementary");
   card.setAttribute("aria-label", t.title);
 
-  // Paper tint follows the neighbouring Konfo card (field-tinted on some pages).
-  const tint = findPaperStyle();
-  card.style.backgroundColor = tint.background;
-  card.style.borderRadius = tint.radius;
-
   const foot = buildEl("div", "foot");
   if (hasData) {
-    const scopeSub = school
-      ? `${school.n} · ${shown.g} ${t.residents.toLocaleLowerCase()}`
-      : `${t.national} · ${shown.g} ${t.residents.toLocaleLowerCase()}`;
+    const scopeName = school ? school.n : t.national;
+    const scopeSub = `${scopeName} · ${fmtInt(shown.g, lang)} ${t.residents.toLocaleLowerCase()}`;
     card.append(
       statRow("degree", t.degree, degree.name, scopeSub),
-      statRow("stats", t.unemployment, fmtPct(shown.u), null),
-      statRow("income", t.income, fmtEur(shown.m), null),
+      statRow("stats", t.unemployment, fmtPct(shown.u, lang), null, { nowrap: true }),
+      statRow("income", t.income, fmtEur(shown.m, lang), null, { nowrap: true }),
     );
     if (approximate) card.append(buildEl("p", "note warn", t.approximate));
   } else {
@@ -446,71 +534,125 @@ function renderPanel({ t, approximate, degree, school, meta, dashboardUrl }) {
   }
   card.append(foot);
   shadow.append(card);
+  // Paper tint follows the neighbouring Konfo card (field-tinted on some pages).
+  syncPaperStyle(host);
+  return true;
 }
 
 
+
+function isOwnMutation(records) {
+  return (
+    records.length > 0 &&
+    records.every((rec) => {
+      const nodes = [...rec.addedNodes, ...rec.removedNodes];
+      return (
+        nodes.length > 0 &&
+        nodes.every(
+          (n) =>
+            n.nodeType === 1 &&
+            (n.hasAttribute("data-sijoittumis") || n.id === PANEL_ID),
+        )
+      );
+    })
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
 
 async function init() {
+  let enabled = true;
   try {
     const stored = await chrome.storage.local.get({ enabled: true });
-    if (stored.enabled === false) return;
+    enabled = stored.enabled !== false;
   } catch {
     // storage unavailable — continue enabled.
   }
 
-  let data;
-  try {
-    const response = await fetch(chrome.runtime.getURL("data/degrees.json"));
-    data = await response.json();
-  } catch (error) {
-    log("dataset load failed", error);
-    return;
-  }
+  let match = null;
+  let meta = null;
+  let loadPromise = null;
 
-  // AI-curated oid -> degree mapping (offline). Optional: fuzzy matching
-  // is the fallback when the file is missing or has no entry.
-  let aiByOid = {};
-  try {
-    const aiResponse = await fetch(chrome.runtime.getURL("data/ai-mappings.json"));
-    if (aiResponse.ok) aiByOid = (await aiResponse.json()).mappings || {};
-  } catch (error) {
-    log("AI mappings unavailable, fuzzy only", error);
-  }
+  const ensureReady = async () => {
+    if (match) return true;
+    if (!loadPromise) {
+      loadPromise = (async () => {
+        let data;
+        try {
+          const response = await fetch(chrome.runtime.getURL("data/degrees.json"));
+          data = await response.json();
+        } catch (error) {
+          log("dataset load failed", error);
+          return false;
+        }
 
-  const api = window.__sijoittumisMatcher;
-  if (!api) {
-    log("match.js not loaded");
-    return;
-  }
-  const { match } = api.createMatcher(data.degrees, { byOid: aiByOid });
-  // SPA router: Konfo swaps toteutus/koulutus content client-side
+        // AI-curated oid -> degree mapping (offline). Optional: fuzzy matching
+        // is the fallback when the file is missing or has no entry.
+        let aiByOid = {};
+        try {
+          const aiResponse = await fetch(chrome.runtime.getURL("data/ai-mappings.json"));
+          if (aiResponse.ok) aiByOid = (await aiResponse.json()).mappings || {};
+        } catch (error) {
+          log("AI mappings unavailable, fuzzy only", error);
+        }
+
+        const api = window.__sijoittumisMatcher;
+        if (!api) {
+          log("match.js not loaded");
+          return false;
+        }
+        match = api.createMatcher(data.degrees, { byOid: aiByOid }).match;
+        meta = data.meta;
+        return true;
+      })();
+    }
+    const ok = await loadPromise;
+    if (!ok) loadPromise = null;
+    return ok;
+  };
+
+  // SPA router: Konfo swaps toteutus/koulutus/haku content client-side
   // without reloading the content script, so routing is re-evaluated on
-  // every URL change and detail content is watched persistently. A render
-  // that fires while Konfo still shows the previous (or skeleton) content
-  // is corrected as soon as the new signals arrive.
-  let mode = null; // "detail" | null
+  // every URL change and content is watched persistently. A render that
+  // fires while Konfo still shows the previous (or skeleton) content is
+  // corrected as soon as the new signals arrive.
+  let mode = null; // "detail" | "haku" | null
   let lastKey = "";
   let detailObserver = null;
   let hakuObserver = null;
-  let debounceTimer = 0;
+  let detailDebounceTimer = 0;
+  let hakuDebounceTimer = 0;
+  let lastCardKeyByRoot = new WeakMap();
 
-  const currentT = () => STRINGS[detectLang(window.location.pathname)] || STRINGS.fi;
+  const currentLang = () => detectLang(window.location.pathname);
   const isPlaceholderTitle = (title) =>
     !title || /^opintopolku$/i.test(title) || title.length < 4;
 
   const renderDetail = () => {
-    const signals = extractDetailPage(detectPageType(window.location.pathname));
+    if (!enabled || mode !== "detail" || !match) return false;
+    const pageType = detectPageType(window.location.pathname);
+    if (pageType !== "toteutus" && pageType !== "koulutus") return false;
+    const slot = findDetailSlot();
+    if (!slot) return false;
+    const lang = currentLang();
+    const signals = extractDetailPage(pageType);
     log("signals:", signals);
     if (isPlaceholderTitle(signals.title)) return false;
-    const key = `${signals.title}||${signals.provider}||${signals.extra}`;
+    const key = [
+      lang,
+      pageType,
+      signals.oid,
+      signals.koulutusOid,
+      signals.title,
+      signals.provider,
+      signals.extra,
+    ].join("||");
     if (key === lastKey && document.getElementById(PANEL_ID)?.isConnected) {
       // Same content and node still anchored (Konfo re-renders often);
-      // re-anchor in case surrounding DOM moved, then skip.
-      ensureHost();
+      // re-anchor and sync paper tint in case surrounding DOM moved or hydrated.
+      ensureHost(slot);
       return true;
     }
     lastKey = key;
@@ -519,43 +661,59 @@ async function init() {
     // the same degree recurs across SPA navigations and a stale flag
     // would warn on later exact matches. Pass match quality explicitly.
     const approximate = result?.method === "fuzzy";
-    renderPanel({
-      t: currentT(),
+    return renderPanel({
+      lang,
       approximate,
       degree: result ? result.degree : null,
       school: result ? result.school : null,
-      meta: data.meta,
+      meta,
       dashboardUrl: DASHBOARD_URL,
+      slot,
     });
-    return true;
   };
 
-
-
   const processHakuCards = () => {
-    const t = currentT();
+    if (!enabled || mode !== "haku" || !match) return;
+    const lang = currentLang();
     for (const item of extractResultCards()) {
+      const cardKey = `${item.oid}||${lang}||${item.title}||${item.provider}`;
+      const existing = item.root.querySelector("[data-sijoittumis]");
+      if (existing && existing.getAttribute("data-sijoittumis-key") === cardKey) {
+        continue;
+      }
+      if (!existing && lastCardKeyByRoot.get(item.root) === cardKey) {
+        continue;
+      }
+      if (existing) existing.remove();
       const result = match({
         title: item.title,
         provider: item.provider,
         extra: item.text,
         oid: item.oid,
       });
-      injectCardLine(item, result, t, data.meta);
+      lastCardKeyByRoot.set(item.root, cardKey);
+      injectCardLine(item, result, meta, lang, cardKey);
     }
   };
 
   const teardown = () => {
+    clearTimeout(detailDebounceTimer);
+    clearTimeout(hakuDebounceTimer);
+    detailDebounceTimer = 0;
+    hakuDebounceTimer = 0;
     if (detailObserver) detailObserver.disconnect();
     if (hakuObserver) hakuObserver.disconnect();
     detailObserver = null;
     hakuObserver = null;
     lastKey = "";
+    lastCardKeyByRoot = new WeakMap();
     const host = document.getElementById(PANEL_ID);
     if (host) host.remove();
+    document.querySelectorAll("[data-sijoittumis]").forEach((el) => el.remove());
   };
 
   const route = () => {
+    if (!enabled || !match) return;
     const pageType = detectPageType(window.location.pathname);
     // Detail pages get the inline section; haku pages get one native fact
     // row per result card; anything else is left alone.
@@ -574,15 +732,28 @@ async function init() {
         // Persistent watch: Konfo hydrates late and may briefly keep
         // the previous page's DOM after navigation. Debounced;
         // renderDetail is a no-op when signals are unchanged.
-        detailObserver = new MutationObserver(() => {
-          clearTimeout(debounceTimer);
-          debounceTimer = setTimeout(renderDetail, 200);
+        detailObserver = new MutationObserver((records) => {
+          if (isOwnMutation(records)) return;
+          clearTimeout(detailDebounceTimer);
+          detailDebounceTimer = setTimeout(renderDetail, 200);
         });
         detailObserver.observe(document.documentElement, { childList: true, subtree: true });
       } else if (mode === "haku") {
         processHakuCards();
-        hakuObserver = new MutationObserver(() => processHakuCards());
-        hakuObserver.observe(document.body, { childList: true, subtree: true });
+        hakuObserver = new MutationObserver((records) => {
+          if (isOwnMutation(records)) return;
+          clearTimeout(hakuDebounceTimer);
+          hakuDebounceTimer = setTimeout(processHakuCards, 100);
+        });
+        if (document.body) {
+          hakuObserver.observe(document.body, {
+            childList: true,
+            subtree: true,
+            characterData: true,
+            attributes: true,
+            attributeFilter: ["href"],
+          });
+        }
       }
     } else if (mode === "detail") {
       renderDetail();
@@ -591,14 +762,37 @@ async function init() {
     }
   };
 
-  route();
+  try {
+    chrome?.storage?.onChanged?.addListener?.(async (changes, areaName) => {
+      if (areaName !== "local" || !changes.enabled) return;
+      const nextEnabled = changes.enabled.newValue !== false;
+      if (nextEnabled === enabled) return;
+      enabled = nextEnabled;
+      if (!enabled) {
+        teardown();
+        mode = null;
+      } else if ((await ensureReady()) && enabled) {
+        route();
+      }
+    });
+  } catch {
+    // storage change listener unavailable
+  }
+
   let lastUrl = window.location.href;
-  setInterval(() => {
+  const checkUrl = () => {
     if (window.location.href !== lastUrl) {
       lastUrl = window.location.href;
-      route();
+      if (enabled && match) route();
     }
-  }, 500);
+  };
+  window.addEventListener("popstate", checkUrl);
+  window.addEventListener("hashchange", checkUrl);
+  setInterval(checkUrl, 500);
+
+  if (enabled && (await ensureReady()) && enabled) {
+    route();
+  }
 }
 
 if (document.readyState === "loading") {

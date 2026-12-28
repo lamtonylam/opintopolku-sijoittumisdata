@@ -2,11 +2,13 @@
 <html lang="fi">
   <head>
     <meta charset="utf-8" />
+    <title>Sijoittumisdata Opintopolussa</title>
     <style>
       body {
         width: 280px;
         margin: 0;
         padding: 14px 14px 12px;
+        background: #ffffff;
         font-family:
           system-ui, -apple-system, "Segoe UI", sans-serif;
         font-size: 13px;
@@ -29,6 +31,13 @@
         padding: 8px 0;
         border-top: 1px solid #eee;
       }
+      .row[hidden] {
+        display: none;
+      }
+      .row label,
+      .row input[type="checkbox"] {
+        cursor: pointer;
+      }
       .row label {
         font-weight: 600;
       }
@@ -50,9 +59,9 @@
     </p>
     <div class="row">
       <label for="enabled">Näytä paneeli</label>
-      <input type="checkbox" id="enabled" checked />
+      <input type="checkbox" id="enabled" disabled />
     </div>
-    <div class="row">
+    <div class="row" id="dashboard-row" hidden>
       <span>Avaa vertailutyökalu</span>
       <a id="dashboard" href="#" target="_blank" rel="noreferrer">Avaa</a>
     </div>

@@ -41,7 +41,8 @@ That's normal.
 5. **Pin it (optional).** Click the puzzle-piece icon in the toolbar →
    pin icon next to "Sijoittumisdata" so the popup is one click away.
 6. **Try it.** Open any Opintopolku toteutus page, e.g. a Tietojenkäsittelytiede
-   programme — the box appears bottom-right with the degree's stats.
+   programme — the inline section appears above *"Koulutuksen perustiedot"*
+   with the degree's stats.
 
 Notes:
 
@@ -61,10 +62,12 @@ Notes:
 
 ## Usage
 
-- The box is resizable (drag the bottom-right corner) and closable (×).
-- Click the toolbar icon for the popup: enable/disable the extension and
-  see the dataset vintage.
-- If a page shows *"Tälle tutkinnolle ei löytynyt sijoittumisdataa"*,
+- On toteutus/koulutus pages, the section renders inline above *"Koulutuksen
+  perustiedot"*. On search (`haku`) pages, each matched result card gets one
+  native fact row.
+- Click the toolbar icon for the popup: enable/disable the extension live
+  across open Opintopolku tabs and see the dataset vintage.
+- If a detail page shows *"Tälle tutkinnolle ei löytynyt sijoittumisdataa"*,
   the programme genuinely has no counterpart in the Statistics Finland
   degree set — nothing is guessed.
 
@@ -135,4 +138,4 @@ default; setting it only adds an outbound link.)
 - **Wrong degree**: open DevTools console — the script logs extracted
   signals as `[sijoittumisdata]`. Open an issue with the page URL.
 - The section lives inline in the page flow (never covers content) and can
-  be dismissed with × or the popup toggle.
+  be toggled on or off from the toolbar popup.
